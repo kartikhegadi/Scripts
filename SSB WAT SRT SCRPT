@@ -1,0 +1,135 @@
+// ===== CONFIGURATION =====
+const BOT_TOKEN = "7574166777:AAELrkkv_AxYvWzIO-V7dogMzbWV3DYCEzs"; // Telegram Bot Token
+const CHAT_ID = "-1003035056817"; // Telegram Chat ID (group or channel)
+const SHEET_NAME = "Sheet1"; // Sheet name
+const SPREADSHEET_ID = "1j-powvO5ympjgoTA27u_5ykECv9JLxEQ8zcU7Kauy-g"; // Google Sheet ID
+
+const WAT_COUNT = 4; // Number of WATs per hour
+const SRT_COUNT = 3; // Number of SRTs per hour
+
+// ===== MAIN FUNCTION =====
+function sendWatSrt() {
+  const now = new Date();
+  const hours = now.getHours();
+
+  // Only run between 10 AM and 10 PM
+  if (hours < 10 || hours >= 22) {
+    Logger.log("Outside allowed time. Bot will not send messages.");
+    return;
+  }
+
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  const data = sheet.getDataRange().getValues();
+
+  if (data.length < 1) {
+    Logger.log("No data found in sheet.");
+    return;
+  }
+
+  let sentWat = 0;
+  let sentSrt = 0;
+  let watCleared = 0;
+  let srtCleared = 0;
+
+  // ======== SEND WATs SEQUENTIALLY ========
+  for (let i = 0; i < data.length && sentWat < WAT_COUNT; i++) {
+    const wat = data[i][0];
+    if (wat && wat.toString().trim() !== "") {
+      sendMessage(`WAT: ${wat}`);
+      sentWat++;
+      watCleared = i + 1; // Track last used row
+    }
+  }
+
+  // ======== SEND SRTs SEQUENTIALLY ========
+  for (let i = 0; i < data.length && sentSrt < SRT_COUNT; i++) {
+    const srt = data[i][1];
+    if (srt && srt.toString().trim() !== "") {
+      sendMessage(`SRT: ${srt}`);
+      sentSrt++;
+      srtCleared = i + 1; // Track last used row
+    }
+  }
+
+  // ======== CLEAR SENT CELLS (TOP CELLS) ========
+  if (watCleared > 0) {
+    sheet.getRange(1, 1, watCleared, 1).clearContent();
+    Logger.log(`Cleared top ${watCleared} WAT cells.`);
+  }
+
+  if (srtCleared > 0) {
+    sheet.getRange(1, 2, srtCleared, 1).clearContent();
+    Logger.log(`Cleared top ${srtCleared} SRT cells.`);
+  }
+
+  // ======== CLEAN EMPTY ROWS (MOVE UP NON-BLANKS) ========
+  cleanColumn(sheet, 1); // Clean WAT column
+  cleanColumn(sheet, 2); // Clean SRT column
+
+  Logger.log(`${sentWat} WAT and ${sentSrt} SRT messages sent successfully.`);
+}
+
+// ===== FUNCTION TO CLEAN COLUMN (REMOVE EMPTY CELLS AND SHIFT UP) =====
+function cleanColumn(sheet, col) {
+  const data = sheet.getRange(1, col, sheet.getLastRow()).getValues().flat();
+  const filtered = data.filter(v => v && v.toString().trim() !== "");
+
+  // Clear full column first
+  sheet.getRange(1, col, sheet.getLastRow()).clearContent();
+
+  // Refill with filtered (non-empty) values
+  if (filtered.length > 0) {
+    sheet.getRange(1, col, filtered.length).setValues(filtered.map(v => [v]));
+  }
+  Logger.log(`Column ${col} cleaned (${filtered.length} remaining).`);
+}
+
+// ===== SEND MESSAGE TO TELEGRAM =====
+function sendMessage(text) {
+  const url = `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`;
+  const payload = {
+    chat_id: CHAT_ID,
+    text: text,
+    parse_mode: "HTML"
+  };
+
+  const options = {
+    method: "POST",
+    contentType: "application/json",
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const result = JSON.parse(response.getContentText());
+    if (!result.ok) {
+      Logger.log(`Telegram error: ${result.description}`);
+    }
+  } catch (err) {
+    Logger.log("Error sending message: " + err.message);
+  }
+}
+
+// ===== SCHEDULE HOURLY EXECUTION =====
+function scheduleMessages() {
+  // Avoid duplicate triggers
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === "sendWatSrt") {
+      ScriptApp.deleteTrigger(trigger);
+    }
+  });
+
+  ScriptApp.newTrigger("sendWatSrt")
+    .timeBased()
+    .everyHours(1)
+    .create();
+
+  Logger.log("Hourly trigger scheduled for sendWatSrt.");
+}
+
+// ===== TEST SHEET ACCESS =====
+function testSheetAccess() {
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET_NAME);
+  Logger.log("Sheet found: " + sheet.getName());
+}
